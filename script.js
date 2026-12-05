@@ -2,8 +2,8 @@ const SINGLE_PREFIX = "DRPLY-S-";
 const BULK_PREFIX = "DRPLY-B-";
 const MAX_FILES = 10;
 const MAX_BULK_USERS = 10;
-const CHUNK_SIZE = 64 * 1024;
-const BUFFER_THRESHOLD = 1024 * 1024;
+const CHUNK_SIZE = 256 * 1024;
+const BUFFER_THRESHOLD = 2 * 1024 * 1024;
 const ONE_GB_BYTES = 1024 * 1024 * 1024;
 const ADMIN_EMAIL = "riyanshusinh@gmail.com";
 
@@ -188,6 +188,12 @@ let singleRoomUsed = false;
 
 let senderPaused = false;
 let senderSkipCurrentSignal = false;
+let singleRestartFileIndex = null;
+let singleRestartRequestedSignal = false;
+let singleLoopRunning = false;
+let singleActiveIndex = 0;
+let singleActiveOffset = 0;
+let singleSentSoFar = 0;
 
 let bulkClients = [];
 let bulkTransferStarted = false;
@@ -283,6 +289,64 @@ function setScreenError(id, msg) {
   el.style.display = "block";
 }
 
+function restartFileByIndex(idx) {
+  if (idx < 0 || idx >= fileStatuses.length) return;
+  clearAllErrors();
+  fileStatuses[idx].state = "pending";
+  updateCounterUI();
+
+  if (currentMode === "single-share") {
+    singleRestartFileIndex = idx;
+    singleRestartRequestedSignal = true;
+    if (singleGuestConn && singleGuestConn.open) {
+      try {
+        singleGuestConn.send({ type: "file-restart", index: idx, name: fileStatuses[idx].name });
+      } catch (e) {}
+    }
+    if (!singleLoopRunning && singleGuestConn && singleGuestConn.open) {
+      runSingleTransferLoop(singleGuestConn, singleGuestName);
+    }
+  } else if (currentMode === "bulk-share") {
+    const targetFile = confirmedFiles[idx];
+    for (const c of bulkClients) {
+      if (!c.removed) {
+        if (c.fileIndex > idx) {
+          let deducted = 0;
+          for (let k = idx; k < c.fileIndex; k++) {
+            deducted += confirmedFiles[k].size;
+          }
+          deducted += c.chunkOffset;
+          c.sentBytes = Math.max(0, c.sentBytes - deducted);
+        } else if (c.fileIndex === idx) {
+          c.sentBytes = Math.max(0, c.sentBytes - c.chunkOffset);
+        }
+        c.fileIndex = idx;
+        c.chunkOffset = 0;
+        c.held = false;
+        if (c.conn && c.conn.open) {
+          try {
+            c.conn.send({ type: "file-restart", index: idx, name: targetFile.name });
+          } catch (e) {}
+        }
+      }
+    }
+    renderBulkUserList("liveBulkUsersList", "liveBulkDropdown", "liveDropdownTitle");
+    if (bulkTransferStarted) {
+      runBulkTransferLoop();
+    }
+  } else if (currentMode === "single-receive" || currentMode === "bulk-receive") {
+    if (incomingFileMeta && incomingFileMeta.index === idx) {
+      incomingChunks = [];
+    }
+    if (clientConn && clientConn.open) {
+      try {
+        clientConn.send({ type: "receiver-restart-file", index: idx, name: fileStatuses[idx].name });
+      } catch (e) {}
+    }
+    document.getElementById("meterStatusText").textContent = "Requesting restart for: " + fileStatuses[idx].name;
+  }
+}
+
 function updateCounterUI() {
   const total = fileStatuses.length;
   const doneCount = fileStatuses.filter((f) => f.state === "done").length;
@@ -297,7 +361,7 @@ function updateCounterUI() {
   listEl.innerHTML = "";
   fileStatuses.forEach((item, idx) => {
     const row = document.createElement("div");
-    row.className = "queue-row" + (item.state === "done" ? " done-file" : "");
+    row.className = "queue-row" + (item.state === "done" ? " done-file" : "") + (item.state === "error" ? " error-file" : "");
 
     const nameSpan = document.createElement("span");
     nameSpan.className = "queue-name";
@@ -317,16 +381,34 @@ function updateCounterUI() {
       stateSpan.textContent = "PENDING";
     }
 
+    const restartBtn = document.createElement("button");
+    restartBtn.type = "button";
+    restartBtn.className = "file-restart-btn";
+    restartBtn.title = "Restart this file transfer";
+    restartBtn.setAttribute("aria-label", "Restart file transfer");
+    restartBtn.innerHTML = "&#8635;";
+    restartBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      restartFileByIndex(idx);
+    });
+
     row.appendChild(nameSpan);
     row.appendChild(stateSpan);
+    row.appendChild(restartBtn);
     listEl.appendChild(row);
   });
 }
 
 function fullCleanup() {
   bulkLoopActive = false;
+  singleLoopRunning = false;
   senderPaused = false;
   senderSkipCurrentSignal = false;
+  singleRestartFileIndex = null;
+  singleRestartRequestedSignal = false;
+  singleActiveIndex = 0;
+  singleActiveOffset = 0;
+  singleSentSoFar = 0;
   receiverPaused = false;
   autoSaveToDownloads = true;
   forcedHeavyAutoSave = false;
@@ -665,15 +747,33 @@ function createHostRoom(code, hostName) {
           document.getElementById("meterStatusText").textContent = "Resumed by receiver";
         } else if (msg.type === "receiver-skip") {
           senderSkipCurrentSignal = true;
+        } else if (msg.type === "receiver-restart-file") {
+          if (typeof msg.index === "number" && msg.index >= 0 && msg.index < confirmedFiles.length) {
+            singleRestartFileIndex = msg.index;
+            singleRestartRequestedSignal = true;
+            fileStatuses[msg.index].state = "pending";
+            updateCounterUI();
+            if (!singleLoopRunning) {
+              runSingleTransferLoop(conn, singleGuestName);
+            }
+          }
         }
       });
 
       conn.on("error", (err) => {
+        if (fileStatuses[singleActiveIndex]) {
+          fileStatuses[singleActiveIndex].state = "error";
+          updateCounterUI();
+        }
         triggerAdminReport("Single connection error: " + (err && err.message ? err.message : "stream interrupted"));
       });
 
       conn.on("close", () => {
         if (activeScreenKey === "live" && document.getElementById("meterPercentText").textContent !== "100%") {
+          if (fileStatuses[singleActiveIndex]) {
+            fileStatuses[singleActiveIndex].state = "error";
+            updateCounterUI();
+          }
           document.getElementById("meterStatusText").textContent = "Receiver disconnected";
           triggerAdminReport("Receiver disconnected before transfer completed");
         }
@@ -725,6 +825,25 @@ function createHostRoom(code, hostName) {
             if (client.fileIndex >= confirmedFiles.length) {
               try { client.conn.send({ type: "batch-end" }); } catch (e) {}
             }
+          }
+        } else if (msg.type === "receiver-restart-file") {
+          if (typeof msg.index === "number" && msg.index >= 0 && msg.index < confirmedFiles.length) {
+            if (client.fileIndex > msg.index) {
+              let deducted = 0;
+              for (let k = msg.index; k < client.fileIndex; k++) {
+                deducted += confirmedFiles[k].size;
+              }
+              deducted += client.chunkOffset;
+              client.sentBytes = Math.max(0, client.sentBytes - deducted);
+            } else if (client.fileIndex === msg.index) {
+              client.sentBytes = Math.max(0, client.sentBytes - client.chunkOffset);
+            }
+            client.fileIndex = msg.index;
+            client.chunkOffset = 0;
+            client.held = false;
+            fileStatuses[msg.index].state = "pending";
+            updateCounterUI();
+            if (bulkTransferStarted) runBulkTransferLoop();
           }
         }
       });
@@ -909,17 +1028,9 @@ document.getElementById("bulkConfirmStartBtn").addEventListener("click", () => {
   runBulkTransferLoop();
 });
 
-async function enterSingleSenderLive(conn, guestName) {
-  document.getElementById("liveScreenTitle").textContent = "SHARING FILE";
-  document.getElementById("liveScreenSub").textContent = "One-by-one direct transfer in progress.";
-  const banner = document.getElementById("liveSingleBanner");
-  banner.textContent = "Sharing file to " + guestName;
-  banner.style.display = "block";
-  document.getElementById("liveBulkDropdown").style.display = "none";
-  document.getElementById("currentFileControls").style.display = "flex";
-  document.getElementById("directSaveToggleWrap").style.display = "none";
-  updateCounterUI();
-  showScreen("live");
+async function runSingleTransferLoop(conn, guestName) {
+  if (singleLoopRunning) return;
+  singleLoopRunning = true;
 
   const grandTotal = getTotalSize(confirmedFiles);
   if (grandTotal > ONE_GB_BYTES) {
@@ -927,7 +1038,6 @@ async function enterSingleSenderLive(conn, guestName) {
     document.getElementById("heavyFileMainNotice").textContent = "File size is larger, so heavy transfer mode is active.";
   }
 
-  let sentSoFar = 0;
   transferStartTime = performance.now();
 
   conn.send({
@@ -937,10 +1047,11 @@ async function enterSingleSenderLive(conn, guestName) {
     fileNames: confirmedFiles.map((f) => ({ name: f.name, size: f.size }))
   });
 
-  for (let i = 0; i < confirmedFiles.length; i++) {
-    if (!conn.open) return;
+  while (singleActiveIndex < confirmedFiles.length && conn.open) {
+    const i = singleActiveIndex;
     const file = confirmedFiles[i];
     senderSkipCurrentSignal = false;
+    singleRestartRequestedSignal = false;
     fileStatuses[i].state = "active";
     updateCounterUI();
 
@@ -954,15 +1065,38 @@ async function enterSingleSenderLive(conn, guestName) {
       mimeType: file.type || "application/octet-stream"
     });
 
-    let offset = 0;
     let skipped = false;
+    let restartedThisFile = false;
 
-    while (offset < file.size) {
-      if (!conn.open) return;
+    while (singleActiveOffset < file.size) {
+      if (!conn.open) {
+        singleLoopRunning = false;
+        return;
+      }
+
+      if (singleRestartRequestedSignal && typeof singleRestartFileIndex === "number") {
+        const targetIdx = singleRestartFileIndex;
+        singleRestartFileIndex = null;
+        singleRestartRequestedSignal = false;
+        if (targetIdx === i) {
+          singleSentSoFar = Math.max(0, singleSentSoFar - singleActiveOffset);
+          singleActiveOffset = 0;
+          restartedThisFile = true;
+          break;
+        } else if (targetIdx < confirmedFiles.length) {
+          let sumBefore = 0;
+          for (let k = 0; k < targetIdx; k++) sumBefore += confirmedFiles[k].size;
+          singleSentSoFar = sumBefore;
+          singleActiveIndex = targetIdx;
+          singleActiveOffset = 0;
+          restartedThisFile = true;
+          break;
+        }
+      }
 
       if (senderSkipCurrentSignal) {
         skipped = true;
-        sentSoFar += (file.size - offset);
+        singleSentSoFar += (file.size - singleActiveOffset);
         fileStatuses[i].state = "skipped";
         conn.send({ type: "file-skipped", index: i, name: file.name });
         break;
@@ -980,46 +1114,75 @@ async function enterSingleSenderLive(conn, guestName) {
       }
 
       try {
-        const slice = file.slice(offset, offset + CHUNK_SIZE);
+        const slice = file.slice(singleActiveOffset, singleActiveOffset + CHUNK_SIZE);
         const buf = await slice.arrayBuffer();
         conn.send({ type: "file-chunk", index: i, data: buf });
 
-        offset += buf.byteLength;
-        sentSoFar += buf.byteLength;
+        singleActiveOffset += buf.byteLength;
+        singleSentSoFar += buf.byteLength;
 
-        const pct = grandTotal > 0 ? Math.min(100, Math.round((sentSoFar / grandTotal) * 100)) : 100;
+        const pct = grandTotal > 0 ? Math.min(100, Math.round((singleSentSoFar / grandTotal) * 100)) : 100;
         document.getElementById("meterPercentText").textContent = pct + "%";
         document.getElementById("meterFill").style.width = pct + "%";
-        document.getElementById("meterBytesText").textContent = formatBytes(sentSoFar) + " / " + formatBytes(grandTotal);
+        document.getElementById("meterBytesText").textContent = formatBytes(singleSentSoFar) + " / " + formatBytes(grandTotal);
 
         const elapsed = (performance.now() - transferStartTime) / 1000;
-        if (elapsed > 0.3 && sentSoFar > 0) {
-          const rem = (grandTotal - sentSoFar) / (sentSoFar / elapsed);
+        if (elapsed > 0.3 && singleSentSoFar > 0) {
+          const rem = (grandTotal - singleSentSoFar) / (singleSentSoFar / elapsed);
           document.getElementById("meterEtaText").textContent = "ETA: " + formatEta(rem);
         }
       } catch (err) {
         fileStatuses[i].state = "error";
         conn.send({ type: "file-error", index: i, name: file.name });
-        setScreenError("liveScreenErr", "Error sending " + file.name + ". Moving to next file.");
+        setScreenError("liveScreenErr", "Error sending " + file.name + ". Tap restart icon beside file to retry.");
         triggerAdminReport("Error sending file: " + file.name);
         skipped = true;
         break;
       }
     }
 
+    if (restartedThisFile) {
+      continue;
+    }
+
     if (!skipped) {
       conn.send({ type: "file-end", index: i });
       fileStatuses[i].state = "done";
     }
+
+    singleActiveIndex += 1;
+    singleActiveOffset = 0;
     updateCounterUI();
   }
 
-  conn.send({ type: "batch-end" });
-  document.getElementById("meterPercentText").textContent = "100%";
-  document.getElementById("meterFill").style.width = "100%";
-  document.getElementById("meterStatusText").textContent = "Completed sharing to " + guestName;
-  document.getElementById("meterEtaText").textContent = "Done";
-  document.getElementById("currentFileControls").style.display = "none";
+  if (conn.open) {
+    conn.send({ type: "batch-end" });
+    document.getElementById("meterPercentText").textContent = "100%";
+    document.getElementById("meterFill").style.width = "100%";
+    document.getElementById("meterStatusText").textContent = "Completed sharing to " + guestName;
+    document.getElementById("meterEtaText").textContent = "Done";
+    document.getElementById("currentFileControls").style.display = "none";
+  }
+
+  singleLoopRunning = false;
+}
+
+async function enterSingleSenderLive(conn, guestName) {
+  document.getElementById("liveScreenTitle").textContent = "SHARING FILE";
+  document.getElementById("liveScreenSub").textContent = "One-by-one direct transfer in progress.";
+  const banner = document.getElementById("liveSingleBanner");
+  banner.textContent = "Sharing file to " + guestName;
+  banner.style.display = "block";
+  document.getElementById("liveBulkDropdown").style.display = "none";
+  document.getElementById("currentFileControls").style.display = "flex";
+  document.getElementById("directSaveToggleWrap").style.display = "none";
+  updateCounterUI();
+  showScreen("live");
+
+  singleActiveIndex = 0;
+  singleActiveOffset = 0;
+  singleSentSoFar = 0;
+  await runSingleTransferLoop(conn, guestName);
 }
 
 async function runBulkTransferLoop() {
@@ -1300,6 +1463,16 @@ function connectReceiver(code, myName) {
           const rem = (targetTotal - batchReceivedBytes) / (batchReceivedBytes / elapsed);
           document.getElementById("meterEtaText").textContent = "ETA: " + formatEta(rem);
         }
+      } else if (msg.type === "file-restart") {
+        const idx = typeof msg.index === "number" ? msg.index : incomingFileIndex;
+        if (fileStatuses[idx]) {
+          fileStatuses[idx].state = "pending";
+          updateCounterUI();
+        }
+        if (incomingFileMeta && incomingFileMeta.index === idx) {
+          incomingChunks = [];
+        }
+        document.getElementById("meterStatusText").textContent = "Restarting file: " + (msg.name || (fileStatuses[idx] ? fileStatuses[idx].name : "file"));
       } else if (msg.type === "file-skipped" || msg.type === "file-error") {
         const idx = typeof msg.index === "number" ? msg.index : incomingFileIndex;
         if (fileStatuses[idx]) {
@@ -1334,11 +1507,19 @@ function connectReceiver(code, myName) {
     });
 
     conn.on("error", (err) => {
+      if (fileStatuses[incomingFileIndex]) {
+        fileStatuses[incomingFileIndex].state = "error";
+        updateCounterUI();
+      }
       triggerAdminReport("Receiver connection error: " + (err && err.message ? err.message : "connection failed"));
     });
 
     conn.on("close", () => {
       if (document.getElementById("meterPercentText").textContent !== "100%") {
+        if (fileStatuses[incomingFileIndex]) {
+          fileStatuses[incomingFileIndex].state = "error";
+          updateCounterUI();
+        }
         document.getElementById("meterStatusText").textContent = "Connection closed";
         triggerAdminReport("Connection closed before transfer completed");
       }
