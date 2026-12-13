@@ -1,9 +1,12 @@
+const MAINTENANCE_MODE = false;
+const UNDER_BUILD_NOTICE_POPUP = false;
+
 const SINGLE_PREFIX = "DRPLY-S-";
 const BULK_PREFIX = "DRPLY-B-";
 const MAX_FILES = 10;
 const MAX_BULK_USERS = 10;
-const CHUNK_SIZE = 256 * 1024;
-const BUFFER_THRESHOLD = 2 * 1024 * 1024;
+const CHUNK_SIZE = 512 * 1024;
+const BUFFER_THRESHOLD = 4 * 1024 * 1024;
 const ONE_GB_BYTES = 1024 * 1024 * 1024;
 const ADMIN_EMAIL = "riyanshusinh@gmail.com";
 
@@ -73,7 +76,9 @@ themeToggleBtn.addEventListener("click", () => {
 });
 
 const screens = {
+  maintenance: document.getElementById("maintenanceScreen"),
   home: document.getElementById("homeScreen"),
+  fastLocal: document.getElementById("fastLocalScreen"),
   name: document.getElementById("nameScreen"),
   pick: document.getElementById("pickScreen"),
   wait: document.getElementById("roomWaitScreen"),
@@ -85,15 +90,37 @@ const screens = {
   contact: document.getElementById("contactScreen")
 };
 
-let activeScreenKey = "home";
-let returnFromInfoKey = "home";
+let activeScreenKey = MAINTENANCE_MODE ? "maintenance" : "home";
+let returnFromInfoKey = MAINTENANCE_MODE ? "maintenance" : "home";
 
 function showScreen(key) {
+  const targetKey = MAINTENANCE_MODE ? "maintenance" : key;
   Object.keys(screens).forEach((k) => {
     screens[k].classList.remove("active");
   });
-  activeScreenKey = key;
-  screens[key].classList.add("active");
+  activeScreenKey = targetKey;
+  screens[targetKey].classList.add("active");
+}
+
+showScreen(activeScreenKey);
+
+const underBuildPopup = document.getElementById("underBuildPopup");
+const closeUnderBuildBtn = document.getElementById("closeUnderBuildBtn");
+let underBuildTimer = null;
+
+function hideUnderBuildPopup() {
+  underBuildPopup.classList.remove("open");
+  if (underBuildTimer) {
+    clearTimeout(underBuildTimer);
+    underBuildTimer = null;
+  }
+}
+
+closeUnderBuildBtn.addEventListener("click", hideUnderBuildPopup);
+
+if (UNDER_BUILD_NOTICE_POPUP && !MAINTENANCE_MODE) {
+  underBuildPopup.classList.add("open");
+  underBuildTimer = setTimeout(hideUnderBuildPopup, 2000);
 }
 
 document.getElementById("infoHubBtn").addEventListener("click", () => {
@@ -214,6 +241,14 @@ let incomingChunks = [];
 let totalBatchBytes = 0;
 let batchReceivedBytes = 0;
 
+let localPc = null;
+let localChannel = null;
+let localSenderFiles = [];
+let localIncomingMeta = null;
+let localIncomingChunks = [];
+let localReceivedBytes = 0;
+let localTotalBytes = 0;
+
 let pendingBackAction = null;
 const confirmBackPopup = document.getElementById("confirmBackPopup");
 const confirmBackYesBtn = document.getElementById("confirmBackYesBtn");
@@ -223,6 +258,7 @@ function requestGuardedAction(actionFn) {
   const fileOrTransferActive =
     pendingFiles.length > 0 ||
     confirmedFiles.length > 0 ||
+    localSenderFiles.length > 0 ||
     activeScreenKey === "wait" ||
     activeScreenKey === "live";
 
@@ -276,8 +312,9 @@ document.getElementById("confirmStopDirectYesBtn").addEventListener("click", () 
 });
 
 function clearAllErrors() {
-  ["nameScreenErr", "pickScreenErr", "waitScreenErr", "joinScreenErr", "liveScreenErr"].forEach((id) => {
+  ["nameScreenErr", "pickScreenErr", "waitScreenErr", "joinScreenErr", "liveScreenErr", "fastLocalErr"].forEach((id) => {
     const el = document.getElementById(id);
+    if (!el) return;
     el.textContent = "";
     el.style.display = "none";
   });
@@ -285,8 +322,25 @@ function clearAllErrors() {
 
 function setScreenError(id, msg) {
   const el = document.getElementById(id);
+  if (!el) return;
   el.textContent = msg;
   el.style.display = "block";
+}
+
+function cleanupLocalRtc() {
+  if (localChannel) {
+    try { localChannel.close(); } catch (e) {}
+    localChannel = null;
+  }
+  if (localPc) {
+    try { localPc.close(); } catch (e) {}
+    localPc = null;
+  }
+  localSenderFiles = [];
+  localIncomingMeta = null;
+  localIncomingChunks = [];
+  localReceivedBytes = 0;
+  localTotalBytes = 0;
 }
 
 function restartFileByIndex(idx) {
@@ -352,7 +406,7 @@ function updateCounterUI() {
   const doneCount = fileStatuses.filter((f) => f.state === "done").length;
   completedFilesCount = doneCount;
 
-  const isSender = currentMode === "single-share" || currentMode === "bulk-share";
+  const isSender = currentMode === "single-share" || currentMode === "bulk-share" || currentMode === "fast-local-send";
   const prefixText = isSender ? "Files sent: " : "Files received: ";
   document.getElementById("fileCountSummary").textContent = prefixText + doneCount + " / " + total;
   document.getElementById("fileCounterSymbol").innerHTML = doneCount > 0 ? "&#10003;" : "";
@@ -413,6 +467,7 @@ function fullCleanup() {
   autoSaveToDownloads = true;
   forcedHeavyAutoSave = false;
   collectedDownloads = [];
+  cleanupLocalRtc();
 
   if (singleGuestConn) {
     try { singleGuestConn.close(); } catch (e) {}
@@ -448,6 +503,12 @@ function fullCleanup() {
   batchReceivedBytes = 0;
 
   document.getElementById("fileInput").value = "";
+  document.getElementById("fastLocalFileInput").value = "";
+  document.getElementById("fastLocalPickedSummary").textContent = "No files selected yet";
+  document.getElementById("localOfferOutput").value = "";
+  document.getElementById("localAnswerInput").value = "";
+  document.getElementById("localOfferInput").value = "";
+  document.getElementById("localAnswerOutput").value = "";
   document.getElementById("confirmCard").style.display = "none";
   document.getElementById("confirmFileList").innerHTML = "";
   document.getElementById("bulkTopConfirmWrap").style.display = "none";
@@ -472,6 +533,341 @@ function fullCleanup() {
   document.getElementById("roomCodeInput").value = "";
   clearAllErrors();
 }
+
+document.getElementById("goFastLocalBtn").addEventListener("click", () => {
+  fullCleanup();
+  currentMode = "fast-local";
+  document.getElementById("fastLocalSenderPanel").style.display = "none";
+  document.getElementById("fastLocalReceiverPanel").style.display = "none";
+  document.getElementById("fastLocalHelpBox").style.display = "none";
+  document.getElementById("fastLocalStatusBox").textContent = "Ready for local Wi-Fi / hotspot transfer.";
+  showScreen("fastLocal");
+});
+
+document.getElementById("backFromFastLocalBtn").addEventListener("click", () => {
+  requestGuardedAction(() => {
+    fullCleanup();
+    showScreen("home");
+  });
+});
+
+document.getElementById("fastLocalHelpBtn").addEventListener("click", () => {
+  const box = document.getElementById("fastLocalHelpBox");
+  box.style.display = box.style.display === "none" ? "block" : "none";
+});
+
+document.getElementById("fastLocalSendBtn").addEventListener("click", () => {
+  clearAllErrors();
+  cleanupLocalRtc();
+  currentMode = "fast-local-send";
+  document.getElementById("fastLocalSenderPanel").style.display = "block";
+  document.getElementById("fastLocalReceiverPanel").style.display = "none";
+  document.getElementById("fastLocalStatusBox").textContent = "Select files and generate Offer code.";
+});
+
+document.getElementById("fastLocalReceiveBtn").addEventListener("click", () => {
+  clearAllErrors();
+  cleanupLocalRtc();
+  currentMode = "fast-local-receive";
+  document.getElementById("fastLocalReceiverPanel").style.display = "block";
+  document.getElementById("fastLocalSenderPanel").style.display = "none";
+  document.getElementById("fastLocalStatusBox").textContent = "Paste Offer code from sender and generate Answer code.";
+});
+
+document.getElementById("closeFastLocalSenderBtn").addEventListener("click", () => {
+  cleanupLocalRtc();
+  document.getElementById("fastLocalSenderPanel").style.display = "none";
+});
+
+document.getElementById("closeFastLocalReceiverBtn").addEventListener("click", () => {
+  cleanupLocalRtc();
+  document.getElementById("fastLocalReceiverPanel").style.display = "none";
+});
+
+document.getElementById("fastLocalFileInput").addEventListener("change", (ev) => {
+  clearAllErrors();
+  const picked = Array.from(ev.target.files || []).slice(0, MAX_FILES);
+  localSenderFiles = picked;
+  if (picked.length === 0) {
+    document.getElementById("fastLocalPickedSummary").textContent = "No files selected yet";
+  } else {
+    document.getElementById("fastLocalPickedSummary").textContent =
+      picked.length + " file(s) selected (" + formatBytes(getTotalSize(picked)) + ")";
+  }
+});
+
+function waitIceComplete(pc) {
+  return new Promise((resolve) => {
+    if (pc.iceGatheringState === "complete") {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(resolve, 2500);
+    pc.addEventListener("icegatheringstatechange", () => {
+      if (pc.iceGatheringState === "complete") {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+}
+
+function encodePayload(obj) {
+  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) {
+    bin += String.fromCharCode(bytes[i]);
+  }
+  return btoa(bin);
+}
+
+function decodePayload(str) {
+  const bin = atob(str.trim());
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return JSON.parse(new TextDecoder().decode(bytes));
+}
+
+async function sendFilesOverLocalChannel(channel, files) {
+  const grandTotal = getTotalSize(files);
+  localTotalBytes = grandTotal;
+  localReceivedBytes = 0;
+  transferStartTime = performance.now();
+
+  channel.send(JSON.stringify({
+    type: "batch-info",
+    totalBytes: grandTotal,
+    files: files.map((f) => ({ name: f.name, size: f.size }))
+  }));
+
+  let sentTotal = 0;
+  for (let i = 0; i < files.length; i++) {
+    const file = files[i];
+    fileStatuses[i].state = "active";
+    updateCounterUI();
+    document.getElementById("meterStatusText").textContent = "Sending local file: " + file.name;
+
+    channel.send(JSON.stringify({
+      type: "file-meta",
+      index: i,
+      name: file.name,
+      size: file.size,
+      mimeType: file.type || "application/octet-stream"
+    }));
+
+    let offset = 0;
+    while (offset < file.size) {
+      if (channel.bufferedAmount > BUFFER_THRESHOLD) {
+        await new Promise((r) => setTimeout(r, 25));
+        continue;
+      }
+      const slice = file.slice(offset, offset + CHUNK_SIZE);
+      const buf = await slice.arrayBuffer();
+      channel.send(buf);
+
+      offset += buf.byteLength;
+      sentTotal += buf.byteLength;
+
+      const pct = grandTotal > 0 ? Math.min(100, Math.round((sentTotal / grandTotal) * 100)) : 100;
+      document.getElementById("meterPercentText").textContent = pct + "%";
+      document.getElementById("meterFill").style.width = pct + "%";
+      document.getElementById("meterBytesText").textContent = formatBytes(sentTotal) + " / " + formatBytes(grandTotal);
+
+      const elapsed = (performance.now() - transferStartTime) / 1000;
+      if (elapsed > 0.25 && sentTotal > 0) {
+        const rem = (grandTotal - sentTotal) / (sentTotal / elapsed);
+        document.getElementById("meterEtaText").textContent = "ETA: " + formatEta(rem);
+      }
+    }
+
+    channel.send(JSON.stringify({ type: "file-end", index: i }));
+    fileStatuses[i].state = "done";
+    updateCounterUI();
+  }
+
+  channel.send(JSON.stringify({ type: "batch-end" }));
+  document.getElementById("meterPercentText").textContent = "100%";
+  document.getElementById("meterFill").style.width = "100%";
+  document.getElementById("meterStatusText").textContent = "Local transfer complete";
+  document.getElementById("meterEtaText").textContent = "Done";
+}
+
+function handleLocalChannelMessage(data) {
+  if (typeof data === "string") {
+    let msg = null;
+    try { msg = JSON.parse(data); } catch (e) { return; }
+    if (!msg || !msg.type) return;
+
+    if (msg.type === "batch-info") {
+      localTotalBytes = msg.totalBytes || 0;
+      localReceivedBytes = 0;
+      transferStartTime = performance.now();
+      if (Array.isArray(msg.files)) {
+        fileStatuses = msg.files.map((f) => ({ name: f.name, size: f.size, state: "pending" }));
+        updateCounterUI();
+      }
+    } else if (msg.type === "file-meta") {
+      localIncomingMeta = msg;
+      localIncomingChunks = [];
+      if (fileStatuses[msg.index]) {
+        fileStatuses[msg.index].state = "active";
+        updateCounterUI();
+      }
+      document.getElementById("meterStatusText").textContent = "Receiving local file: " + msg.name;
+    } else if (msg.type === "file-end") {
+      const blob = new Blob(localIncomingChunks, {
+        type: localIncomingMeta ? localIncomingMeta.mimeType : "application/octet-stream"
+      });
+      const name = localIncomingMeta ? localIncomingMeta.name : "local-file";
+      if (typeof msg.index === "number" && fileStatuses[msg.index]) {
+        fileStatuses[msg.index].state = "done";
+        updateCounterUI();
+      }
+      handleReceivedFile(blob, name);
+      localIncomingMeta = null;
+      localIncomingChunks = [];
+    } else if (msg.type === "batch-end") {
+      document.getElementById("meterPercentText").textContent = "100%";
+      document.getElementById("meterFill").style.width = "100%";
+      document.getElementById("meterStatusText").textContent = "All local files received";
+      document.getElementById("meterEtaText").textContent = "Done";
+    }
+    return;
+  }
+
+  localIncomingChunks.push(data);
+  const bytesLen = data instanceof ArrayBuffer ? data.byteLength : (data.size || 0);
+  localReceivedBytes += bytesLen;
+  const targetTotal = localTotalBytes || (localIncomingMeta ? localIncomingMeta.size : 1);
+  const pct = targetTotal > 0 ? Math.min(100, Math.round((localReceivedBytes / targetTotal) * 100)) : 100;
+  document.getElementById("meterPercentText").textContent = pct + "%";
+  document.getElementById("meterFill").style.width = pct + "%";
+  document.getElementById("meterBytesText").textContent = formatBytes(localReceivedBytes) + " / " + formatBytes(targetTotal);
+
+  const elapsed = (performance.now() - transferStartTime) / 1000;
+  if (elapsed > 0.25 && localReceivedBytes > 0) {
+    const rem = (targetTotal - localReceivedBytes) / (localReceivedBytes / elapsed);
+    document.getElementById("meterEtaText").textContent = "ETA: " + formatEta(rem);
+  }
+}
+
+document.getElementById("createLocalOfferBtn").addEventListener("click", async () => {
+  clearAllErrors();
+  if (localSenderFiles.length === 0) {
+    setScreenError("fastLocalErr", "Please choose at least one file first.");
+    return;
+  }
+
+  if (localPc) {
+    try { localPc.close(); } catch (e) {}
+  }
+
+  localPc = new RTCPeerConnection({ iceServers: [] });
+  localChannel = localPc.createDataChannel("droply-fast-local", { ordered: true });
+  localChannel.binaryType = "arraybuffer";
+
+  localChannel.onopen = () => {
+    confirmedFiles = localSenderFiles.slice();
+    fileStatuses = confirmedFiles.map((f) => ({ name: f.name, size: f.size, state: "pending" }));
+    document.getElementById("liveScreenTitle").textContent = "FAST LOCAL SEND";
+    document.getElementById("liveScreenSub").textContent = "Direct local Wi-Fi / hotspot transfer.";
+    document.getElementById("liveSingleBanner").style.display = "none";
+    document.getElementById("liveBulkDropdown").style.display = "none";
+    document.getElementById("currentFileControls").style.display = "none";
+    document.getElementById("directSaveToggleWrap").style.display = "none";
+    updateCounterUI();
+    showScreen("live");
+    sendFilesOverLocalChannel(localChannel, confirmedFiles);
+  };
+
+  localChannel.onmessage = (ev) => handleLocalChannelMessage(ev.data);
+
+  document.getElementById("fastLocalStatusBox").textContent = "Generating Offer code...";
+  const offer = await localPc.createOffer();
+  await localPc.setLocalDescription(offer);
+  await waitIceComplete(localPc);
+
+  document.getElementById("localOfferOutput").value = encodePayload(localPc.localDescription);
+  document.getElementById("fastLocalStatusBox").textContent = "Offer code ready. Copy and send it to receiver.";
+});
+
+document.getElementById("copyLocalOfferBtn").addEventListener("click", () => {
+  const val = document.getElementById("localOfferOutput").value;
+  if (!val) return;
+  navigator.clipboard.writeText(val).catch(() => {});
+  document.getElementById("fastLocalStatusBox").textContent = "Offer code copied.";
+});
+
+document.getElementById("applyLocalAnswerBtn").addEventListener("click", async () => {
+  clearAllErrors();
+  const raw = document.getElementById("localAnswerInput").value.trim();
+  if (!raw || !localPc) {
+    setScreenError("fastLocalErr", "Generate Offer first and paste valid Answer code.");
+    return;
+  }
+
+  try {
+    const desc = decodePayload(raw);
+    await localPc.setRemoteDescription(new RTCSessionDescription(desc));
+    document.getElementById("fastLocalStatusBox").textContent = "Answer applied. Connecting local channel...";
+  } catch (err) {
+    setScreenError("fastLocalErr", "Invalid Answer code.");
+  }
+});
+
+document.getElementById("createLocalAnswerBtn").addEventListener("click", async () => {
+  clearAllErrors();
+  const raw = document.getElementById("localOfferInput").value.trim();
+  if (!raw) {
+    setScreenError("fastLocalErr", "Paste Offer code from sender first.");
+    return;
+  }
+
+  try {
+    const offerDesc = decodePayload(raw);
+    if (localPc) {
+      try { localPc.close(); } catch (e) {}
+    }
+
+    localPc = new RTCPeerConnection({ iceServers: [] });
+    localPc.ondatachannel = (ev) => {
+      localChannel = ev.channel;
+      localChannel.binaryType = "arraybuffer";
+      localChannel.onmessage = (mEv) => handleLocalChannelMessage(mEv.data);
+      localChannel.onopen = () => {
+        document.getElementById("liveScreenTitle").textContent = "FAST LOCAL RECEIVE";
+        document.getElementById("liveScreenSub").textContent = "Direct local Wi-Fi / hotspot transfer.";
+        document.getElementById("liveSingleBanner").style.display = "none";
+        document.getElementById("liveBulkDropdown").style.display = "none";
+        document.getElementById("currentFileControls").style.display = "none";
+        document.getElementById("directSaveToggleWrap").style.display = "flex";
+        document.getElementById("meterStatusText").textContent = "Connected! Waiting for files...";
+        updateCounterUI();
+        showScreen("live");
+      };
+    };
+
+    document.getElementById("fastLocalStatusBox").textContent = "Generating Answer code...";
+    await localPc.setRemoteDescription(new RTCSessionDescription(offerDesc));
+    const answer = await localPc.createAnswer();
+    await localPc.setLocalDescription(answer);
+    await waitIceComplete(localPc);
+
+    document.getElementById("localAnswerOutput").value = encodePayload(localPc.localDescription);
+    document.getElementById("fastLocalStatusBox").textContent = "Answer code ready. Copy and send back to sender.";
+  } catch (err) {
+    setScreenError("fastLocalErr", "Invalid Offer code.");
+  }
+});
+
+document.getElementById("copyLocalAnswerBtn").addEventListener("click", () => {
+  const val = document.getElementById("localAnswerOutput").value;
+  if (!val) return;
+  navigator.clipboard.writeText(val).catch(() => {});
+  document.getElementById("fastLocalStatusBox").textContent = "Answer code copied.";
+});
 
 function startModeFlow(mode) {
   fullCleanup();
