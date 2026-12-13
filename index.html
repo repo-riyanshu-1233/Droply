@@ -37,6 +37,14 @@
   </div>
 
   <div class="win-body">
+    <div id="maintenanceScreen" class="screen">
+      <h1 class="display-title">MAINTENANCE MODE</h1>
+      <p class="sub-copy">DROPLY is temporarily under maintenance. Please try again shortly.</p>
+      <div class="info-doc-box">
+        <p><strong>Status:</strong> Scheduled maintenance or system update is active.</p>
+      </div>
+    </div>
+
     <div id="homeScreen" class="screen active">
       <h1 class="display-title">DIRECT SHARE</h1>
       <p class="sub-copy">One-by-one file transfer. Single room (max 10 files, 1 user) or bulk room (up to 10 users).</p>
@@ -54,6 +62,14 @@
           <div>
             <span>Receive File</span>
             <span class="btn-sub">Enter 5-char code in 1-user room</span>
+          </div>
+          <span>&#8594;</span>
+        </button>
+
+        <button id="goFastLocalBtn" class="retro-btn accent" type="button">
+          <div>
+            <span>Fast Local Share</span>
+            <span class="btn-sub">Same Wi-Fi / hotspot direct copy-paste code transfer</span>
           </div>
           <span>&#8594;</span>
         </button>
@@ -99,6 +115,103 @@
           </div>
         </div>
       </div>
+    </div>
+
+    <div id="fastLocalScreen" class="screen">
+      <div class="top-nav-row">
+        <button id="backFromFastLocalBtn" class="back-btn" type="button">&#8592; Back</button>
+        <button id="fastLocalHelpBtn" class="icon-btn" type="button" aria-label="How to use Fast Local Share">i</button>
+      </div>
+      <h2 class="display-title">FAST LOCAL SHARE</h2>
+      <p class="sub-copy">Connect both devices on the same Wi-Fi or hotspot and exchange Offer/Answer codes.</p>
+
+      <div id="fastLocalHelpBox" class="info-doc-box" style="display:none; margin-bottom:14px;">
+        <p><strong>How To Use Fast Local Share:</strong></p>
+        <p>1. Connect both devices to the same Wi-Fi or phone hotspot (VPN/Private DNS off).</p>
+        <p>2. On sender device, tap <strong>Send File</strong>, pick files, generate the <strong>Offer Code</strong>, and copy it.</p>
+        <p>3. On receiver device, tap <strong>Receive File</strong>, paste the <strong>Offer Code</strong>, generate the <strong>Answer Code</strong>, and copy it.</p>
+        <p>4. Paste the <strong>Answer Code</strong> back on the sender device to connect and transfer files fast.</p>
+      </div>
+
+      <div class="stack" style="margin-bottom:14px;">
+        <button id="fastLocalSendBtn" class="retro-btn primary" type="button">
+          <div>
+            <span>Send File</span>
+            <span class="btn-sub">Select files, generate Offer code, and apply Answer code</span>
+          </div>
+          <span>&#8594;</span>
+        </button>
+
+        <button id="fastLocalReceiveBtn" class="retro-btn" type="button">
+          <div>
+            <span>Receive File</span>
+            <span class="btn-sub">Paste Offer code and generate Answer code</span>
+          </div>
+          <span>&#8594;</span>
+        </button>
+      </div>
+
+      <div id="fastLocalSenderPanel" class="confirm-card" style="display:none;">
+        <div class="confirm-head-row">
+          <span class="confirm-heading">Fast Local Sender</span>
+          <button id="closeFastLocalSenderBtn" class="icon-btn confirm-close-btn" type="button">&#10005;</button>
+        </div>
+
+        <div class="field-group" style="margin-top:10px;">
+          <label for="fastLocalFileInput" class="picker-box">
+            <span class="picker-title">Choose Files to Send</span>
+            <span id="fastLocalPickedSummary" class="picker-sub">No files selected yet</span>
+          </label>
+          <input id="fastLocalFileInput" type="file" multiple hidden>
+        </div>
+
+        <button id="createLocalOfferBtn" class="retro-btn accent" type="button" style="margin-bottom:10px;">
+          <span>Generate Offer Code</span>
+          <span>&#8594;</span>
+        </button>
+
+        <div class="field-group">
+          <label for="localOfferOutput" class="field-label">1. Copy Offer Code &amp; Send to Receiver</label>
+          <textarea id="localOfferOutput" class="text-input" rows="3" readonly placeholder="Offer code will appear here..."></textarea>
+          <button id="copyLocalOfferBtn" class="mini-btn" type="button" style="margin-top:6px;">Copy Offer</button>
+        </div>
+
+        <div class="field-group">
+          <label for="localAnswerInput" class="field-label">2. Paste Answer Code From Receiver</label>
+          <textarea id="localAnswerInput" class="text-input" rows="3" placeholder="Paste Answer code here..."></textarea>
+        </div>
+
+        <button id="applyLocalAnswerBtn" class="retro-btn primary" type="button">
+          <span>Connect &amp; Start Transfer</span>
+          <span>&#8594;</span>
+        </button>
+      </div>
+
+      <div id="fastLocalReceiverPanel" class="confirm-card" style="display:none;">
+        <div class="confirm-head-row">
+          <span class="confirm-heading">Fast Local Receiver</span>
+          <button id="closeFastLocalReceiverBtn" class="icon-btn confirm-close-btn" type="button">&#10005;</button>
+        </div>
+
+        <div class="field-group" style="margin-top:10px;">
+          <label for="localOfferInput" class="field-label">1. Paste Offer Code From Sender</label>
+          <textarea id="localOfferInput" class="text-input" rows="3" placeholder="Paste Offer code here..."></textarea>
+        </div>
+
+        <button id="createLocalAnswerBtn" class="retro-btn primary" type="button" style="margin-bottom:10px;">
+          <span>Generate Answer Code</span>
+          <span>&#8594;</span>
+        </button>
+
+        <div class="field-group">
+          <label for="localAnswerOutput" class="field-label">2. Copy Answer Code &amp; Send Back to Sender</label>
+          <textarea id="localAnswerOutput" class="text-input" rows="3" readonly placeholder="Answer code will appear here..."></textarea>
+          <button id="copyLocalAnswerBtn" class="mini-btn" type="button" style="margin-top:6px;">Copy Answer</button>
+        </div>
+      </div>
+
+      <div id="fastLocalStatusBox" class="peer-banner" style="margin-top:12px;">Ready for local Wi-Fi / hotspot transfer.</div>
+      <div id="fastLocalErr" class="err-text"></div>
     </div>
 
     <div id="nameScreen" class="screen">
@@ -312,14 +425,15 @@
         <button id="backFromHowToUseBtn" class="back-btn" type="button">&#8592; Back</button>
       </div>
       <h2 class="display-title">HOW TO USE</h2>
-      <p class="sub-copy">Step-by-step instructions for single, bulk, and heavy file transfers.</p>
+      <p class="sub-copy">Step-by-step instructions for single, bulk, local, and heavy file transfers.</p>
 
       <div class="info-doc-box">
         <p><strong>1. Share File (Single Room — Max 10 Files, 1 Receiver):</strong> Enter your name, tap Share File, pick up to 10 files, use Select More Files to add more or tap &#10005; next to any file to remove it, then tap Confirm. Share the 5-character code with 1 receiver; once connected, the code locks automatically and files send one by one.</p>
         <p><strong>2. Receive File (Single Room):</strong> Enter your name, tap Receive File, type the 5-character code, and stay on the screen while files arrive sequentially.</p>
         <p><strong>3. Bulk Transfer (Up to 10 Receivers):</strong> Choose Send File (Bulk), pick up to 10 files, confirm, and share the code with up to 10 users. Once at least 1 user joins, tap Confirm to Share at the top to start immediately or wait for more users up to 10. Host can tap any joined user to Hold/Resume or Remove them.</p>
-        <p><strong>4. Hold, Skip, Restart &amp; Download / Review Mode:</strong> Either side can use Hold (&#10074;&#10074;) or Skip / Cancel (&#10005;) during active transfer, and tap the restart icon (&#8635;) next to a file to start that file transfer again. Receivers can tap Don't receive file directly to review smaller files before saving one by one or via Save All.</p>
-        <p><strong>5. Files Over 1 GB (Heavy File Rule):</strong> When a file larger than 1 GB is detected, direct saving to Downloads is enforced automatically with a notice that the file size is larger so it is saved directly. For heavy files, keep a stable network connection and close background apps for fast data transfer.</p>
+        <p><strong>4. Fast Local Share:</strong> Open Fast Local Share on the same Wi-Fi or hotspot, generate and copy the Offer code on the sender device, paste it on the receiver device to create the Answer code, and paste the Answer code back on the sender device to transfer directly.</p>
+        <p><strong>5. Hold, Skip, Restart &amp; Download / Review Mode:</strong> Either side can use Hold (&#10074;&#10074;) or Skip / Cancel (&#10005;) during active transfer, and tap the restart icon (&#8635;) next to a file to start that file transfer again. Receivers can tap Don't receive file directly to review smaller files before saving one by one or via Save All.</p>
+        <p><strong>6. Files Over 1 GB (Heavy File Rule):</strong> When a file larger than 1 GB is detected, direct saving to Downloads is enforced automatically with a notice that the file size is larger so it is saved directly. For heavy files, keep a stable network connection and close background apps for fast data transfer.</p>
       </div>
     </div>
 
@@ -331,7 +445,7 @@
       <p class="sub-copy">Data handling, heavy file direct delivery, and legal terms.</p>
 
       <div class="info-doc-box">
-        <p><strong>1. Peer-to-Peer Session Transfer &amp; No Permanent App Gallery:</strong> Files are transferred one by one directly between connected peers over WebRTC / PeerJS during an active session rather than stored permanently in an app gallery. Transient signaling and ICE/STUN/TURN routing may occur to establish peer connections.</p>
+        <p><strong>1. Peer-to-Peer Session Transfer &amp; No Permanent App Gallery:</strong> Files are transferred one by one directly between connected peers over WebRTC / PeerJS or direct local WebRTC channels during an active session rather than stored permanently in an app gallery. Transient signaling and ICE/STUN/TURN routing may occur to establish peer connections.</p>
         <p><strong>2. Display Names, Local Downloads &amp; 1 GB+ Auto-Save:</strong> Your display name is shared with connected session peers. Standard incoming files can be saved directly to Downloads or held for review, whereas files larger than 1 GB are automatically routed directly to Downloads to avoid excessive browser memory buildup. A stable network connection and closing background apps are recommended for heavy transfers.</p>
         <p><strong>3. Strict User Responsibility &amp; Legal Disclaimer:</strong> You are solely responsible for the legality, ownership, and safety of every file transferred through Droply. Do not share copyrighted content without permission, pirated software, malware or harmful files, private/confidential data without consent, or illegal material. Droply and its creator assume no liability for user actions, policy violations, or third-party claims.</p>
         <p><strong>4. No Warranty &amp; Active Session Requirement:</strong> Droply is provided "as-is" without warranties of uninterrupted service, speed, or device compatibility. Keep the screen awake and the app open throughout active transfers.</p>
@@ -355,6 +469,16 @@
   <footer class="site-footer">
     Copyright reserved by Riyanshu Sinh 2026-27
   </footer>
+</div>
+
+<div id="underBuildPopup" class="popup-backdrop" role="dialog" aria-modal="true">
+  <div class="popup-card">
+    <h3 class="popup-title">Notice</h3>
+    <p class="popup-msg">App is currently under build.</p>
+    <button id="closeUnderBuildBtn" class="retro-btn primary popup-ok-btn" type="button">
+      <span>OK</span>
+    </button>
+  </div>
 </div>
 
 <div id="adminReportBanner" class="admin-report-wrap" role="region" aria-label="System failure report">
