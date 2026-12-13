@@ -335,6 +335,12 @@ body {
   user-select: text;
 }
 
+textarea.text-input {
+  resize: vertical;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
 .code-input {
   width: 100%;
   padding: 13px;
