@@ -130,6 +130,20 @@ document.getElementById("infoHubBtn").addEventListener("click", () => {
   showScreen("infoMenu");
 });
 
+document.getElementById("quickHelpBtn").addEventListener("click", () => {
+  if (!["infoMenu", "howToUse", "privacy", "contact"].includes(activeScreenKey)) {
+    returnFromInfoKey = activeScreenKey;
+  }
+  showScreen("howToUse");
+});
+
+document.getElementById("normalInfoBtn").addEventListener("click", () => showScreen("howToUse"));
+document.getElementById("bulkInfoBtn").addEventListener("click", () => showScreen("howToUse"));
+document.getElementById("fastInfoBtn").addEventListener("click", () => {
+  openFastLocalScreen(null);
+  document.getElementById("fastLocalHelpBox").style.display = "block";
+});
+
 document.getElementById("backFromInfoMenuBtn").addEventListener("click", () => {
   showScreen(returnFromInfoKey || "home");
 });
@@ -534,15 +548,23 @@ function fullCleanup() {
   clearAllErrors();
 }
 
-document.getElementById("goFastLocalBtn").addEventListener("click", () => {
+function openFastLocalScreen(panelType) {
   fullCleanup();
-  currentMode = "fast-local";
-  document.getElementById("fastLocalSenderPanel").style.display = "none";
-  document.getElementById("fastLocalReceiverPanel").style.display = "none";
+  currentMode = panelType === "receive" ? "fast-local-receive" : "fast-local-send";
   document.getElementById("fastLocalHelpBox").style.display = "none";
-  document.getElementById("fastLocalStatusBox").textContent = "Ready for local Wi-Fi / hotspot transfer.";
+  document.getElementById("fastLocalSenderPanel").style.display = panelType === "send" ? "block" : "none";
+  document.getElementById("fastLocalReceiverPanel").style.display = panelType === "receive" ? "block" : "none";
+  document.getElementById("fastLocalStatusBox").textContent =
+    panelType === "receive"
+      ? "Paste Offer code from sender and generate Answer code."
+      : panelType === "send"
+      ? "Select files and generate Offer code."
+      : "Ready for local Wi-Fi / hotspot transfer.";
   showScreen("fastLocal");
-});
+}
+
+document.getElementById("goFastLocalSendBtn").addEventListener("click", () => openFastLocalScreen("send"));
+document.getElementById("goFastLocalReceiveBtn").addEventListener("click", () => openFastLocalScreen("receive"));
 
 document.getElementById("backFromFastLocalBtn").addEventListener("click", () => {
   requestGuardedAction(() => {
@@ -556,23 +578,8 @@ document.getElementById("fastLocalHelpBtn").addEventListener("click", () => {
   box.style.display = box.style.display === "none" ? "block" : "none";
 });
 
-document.getElementById("fastLocalSendBtn").addEventListener("click", () => {
-  clearAllErrors();
-  cleanupLocalRtc();
-  currentMode = "fast-local-send";
-  document.getElementById("fastLocalSenderPanel").style.display = "block";
-  document.getElementById("fastLocalReceiverPanel").style.display = "none";
-  document.getElementById("fastLocalStatusBox").textContent = "Select files and generate Offer code.";
-});
-
-document.getElementById("fastLocalReceiveBtn").addEventListener("click", () => {
-  clearAllErrors();
-  cleanupLocalRtc();
-  currentMode = "fast-local-receive";
-  document.getElementById("fastLocalReceiverPanel").style.display = "block";
-  document.getElementById("fastLocalSenderPanel").style.display = "none";
-  document.getElementById("fastLocalStatusBox").textContent = "Paste Offer code from sender and generate Answer code.";
-});
+document.getElementById("fastLocalSendBtn").addEventListener("click", () => openFastLocalScreen("send"));
+document.getElementById("fastLocalReceiveBtn").addEventListener("click", () => openFastLocalScreen("receive"));
 
 document.getElementById("closeFastLocalSenderBtn").addEventListener("click", () => {
   cleanupLocalRtc();
@@ -613,21 +620,24 @@ function waitIceComplete(pc) {
 }
 
 function encodePayload(obj) {
-  const bytes = new TextEncoder().encode(JSON.stringify(obj));
+  const bytes = new TextEncoder().encode(JSON.stringify({ t: obj.type, s: obj.sdp }));
   let bin = "";
   for (let i = 0; i < bytes.length; i++) {
     bin += String.fromCharCode(bytes[i]);
   }
-  return btoa(bin);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
 function decodePayload(str) {
-  const bin = atob(str.trim());
+  const norm = str.trim().replace(/-/g, "+").replace(/_/g, "/");
+  const pad = norm.length % 4 ? "=".repeat(4 - (norm.length % 4)) : "";
+  const bin = atob(norm + pad);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i++) {
     bytes[i] = bin.charCodeAt(i);
   }
-  return JSON.parse(new TextDecoder().decode(bytes));
+  const parsed = JSON.parse(new TextDecoder().decode(bytes));
+  return { type: parsed.t || parsed.type, sdp: parsed.s || parsed.sdp };
 }
 
 async function sendFilesOverLocalChannel(channel, files) {
