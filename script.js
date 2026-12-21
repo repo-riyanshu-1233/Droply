@@ -1,4 +1,4 @@
-const MAINTENANCE_MODE = false;
+const MAINTENANCE_MODE = true;
 const UNDER_BUILD_NOTICE_POPUP = false;
 
 const SINGLE_PREFIX = "DRPLY-S-";
